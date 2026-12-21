@@ -1,0 +1,68 @@
+name: Weekly monitor
+
+on:
+  schedule:
+    # Mondays 12:17 UTC (7:17 AM ET during standard time)
+    - cron: "17 12 * * 1"
+  workflow_dispatch:
+    inputs:
+      monitor_inputs:
+        description: "Optional JSON object overriding the default queries in run_monitor.py"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore previous run output
+        uses: actions/cache/restore@v4
+        with:
+          path: output/previous
+          key: monitor-prev-${{ github.run_id }}
+          restore-keys: |
+            monitor-prev-
+
+      - name: Run dvsllc/nist-nvd-cisa-kev-vulnerabilities
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          MONITOR_INPUTS: ${{ github.event.inputs.monitor_inputs }}
+        run: python run_monitor.py
+
+      - name: Save this run as the next baseline
+        run: |
+          mkdir -p next-baseline
+          for f in output/*.json; do
+            case "$f" in *.new.json|*/summary.json) ;; *) cp "$f" next-baseline/ ;; esac
+          done
+          rm -rf output/previous
+          mv next-baseline output/previous
+
+      - name: Cache this run output
+        uses: actions/cache/save@v4
+        with:
+          path: output/previous
+          key: monitor-prev-${{ github.run_id }}
+
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: monitor-results-${{ github.run_number }}
+          path: |
+            output/*.json
+            output/*.csv
+          retention-days: 90
