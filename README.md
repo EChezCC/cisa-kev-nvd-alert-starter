@@ -39,6 +39,8 @@ To compare against an earlier run locally, copy the earlier `<query>.json` files
 3. Open the **Actions** tab, enable workflows, and run **Weekly monitor** once with **Run workflow**. That first run is the baseline.
 4. After that, the workflow runs every Monday at 12:17 UTC. Each run saves its JSON and CSV files as a workflow artifact (kept 90 days) and keeps the latest results in the Actions cache so the next run can diff against them.
 
+Until `APIFY_TOKEN` is set, the scheduled workflow skips with a notice instead of failing.
+
 Default queries:
 
 ```json
