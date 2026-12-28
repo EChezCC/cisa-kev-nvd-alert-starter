@@ -23,13 +23,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Check APIFY_TOKEN
+        id: check_token
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+        run: |
+          if [ -z "$APIFY_TOKEN" ]; then
+            echo "::notice::APIFY_TOKEN is not set. Skipping Weekly monitor. Forkers should add an APIFY_TOKEN repository secret (see the README). Create a token in Apify Console > Settings > Integrations."
+            echo "has_token=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_token=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.check_token.outputs.has_token == 'true'
 
       - uses: actions/setup-python@v5
+        if: steps.check_token.outputs.has_token == 'true'
         with:
           python-version: "3.12"
 
       - name: Restore previous run output
+        if: steps.check_token.outputs.has_token == 'true'
         uses: actions/cache/restore@v4
         with:
           path: output/previous
@@ -38,12 +53,14 @@ jobs:
             monitor-prev-
 
       - name: Run dvsllc/nist-nvd-cisa-kev-vulnerabilities
+        if: steps.check_token.outputs.has_token == 'true'
         env:
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           MONITOR_INPUTS: ${{ github.event.inputs.monitor_inputs }}
         run: python run_monitor.py
 
       - name: Save this run as the next baseline
+        if: steps.check_token.outputs.has_token == 'true'
         run: |
           mkdir -p next-baseline
           for f in output/*.json; do
@@ -53,12 +70,14 @@ jobs:
           mv next-baseline output/previous
 
       - name: Cache this run output
+        if: steps.check_token.outputs.has_token == 'true'
         uses: actions/cache/save@v4
         with:
           path: output/previous
           key: monitor-prev-${{ github.run_id }}
 
       - name: Upload results
+        if: steps.check_token.outputs.has_token == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: monitor-results-${{ github.run_number }}
