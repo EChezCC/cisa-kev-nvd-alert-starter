@@ -12,13 +12,37 @@ import csv
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
 ACTOR = "dvsllc~nist-nvd-cisa-kev-vulnerabilities"
-ENDPOINT = "https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items"
+API_BASE = "https://api.apify.com/v2"
+# kev_enriched with 100 NVD lookups can exceed the Actor's 300 s default timeout.
+# Pass an explicit run timeout under the poll ceiling so TIMED-OUT is observed.
+RUN_TIMEOUT_SECS = 1140
+RUN_WAIT_SECS = 20 * 60
+POLL_WAIT_SECS = 60
+TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"}
+
+
+class SameOriginAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Keep the Apify token on API redirects, and drop it if the download leaves Apify."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is None:
+            return None
+        old = urllib.parse.urlsplit(req.full_url)
+        new = urllib.parse.urlsplit(newurl)
+        if (old.scheme, old.hostname, old.port) != (new.scheme, new.hostname, new.port):
+            redirected.remove_header("Authorization")
+        return redirected
+
+
+APIFY_OPENER = urllib.request.build_opener(SameOriginAuthRedirectHandler())
 
 # Default queries. One set of output files per key. Override with MONITOR_INPUTS
 # (a JSON object of the same shape) in the environment.
@@ -32,20 +56,60 @@ def record_key(rec):
     return f"{rec.get('dataset', '')}:{rec.get('id', '')}"
 
 
-def run_actor(token, actor_input):
-    url = ENDPOINT.format(actor=ACTOR) + "?" + urllib.parse.urlencode({"timeout": 300, "format": "json"})
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(actor_input).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
-        method="POST",
-    )
+def apify_request(token, method, url, payload=None, timeout=70):
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    headers = {"Authorization": f"Bearer {token}"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=330) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        with APIFY_OPENER.open(req, timeout=timeout) as resp:
+            body = resp.read().decode("utf-8")
+            return json.loads(body) if body else None
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", "replace")[:500]
         raise SystemExit(f"Apify returned HTTP {e.code} for {ACTOR}: {body}")
+
+
+def run_actor(token, actor_input):
+    start_url = (
+        f"{API_BASE}/acts/{ACTOR}/runs?"
+        + urllib.parse.urlencode({"timeout": RUN_TIMEOUT_SECS})
+    )
+    started = apify_request(token, "POST", start_url, actor_input)
+    run = (started or {}).get("data") or {}
+    run_id = run.get("id")
+    dataset_id = run.get("defaultDatasetId")
+    if not run_id or not dataset_id:
+        raise SystemExit(f"Apify did not return a run id for {ACTOR}")
+
+    deadline = time.monotonic() + RUN_WAIT_SECS
+    status = run.get("status")
+    while status not in TERMINAL_STATUSES:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise SystemExit(
+                f"Actor run {run_id} did not finish within {RUN_WAIT_SECS} seconds "
+                f"(last status: {status})."
+            )
+        wait = min(POLL_WAIT_SECS, max(1, int(remaining)))
+        poll_url = (
+            f"{API_BASE}/actor-runs/{urllib.parse.quote(run_id)}"
+            f"?{urllib.parse.urlencode({'waitForFinish': wait})}"
+        )
+        polled = apify_request(token, "GET", poll_url, timeout=wait + 15)
+        run = (polled or {}).get("data") or {}
+        status = run.get("status")
+        dataset_id = run.get("defaultDatasetId") or dataset_id
+
+    if status != "SUCCEEDED":
+        raise SystemExit(f"Actor run {run_id} finished with status {status}.")
+
+    items_url = (
+        f"{API_BASE}/actor-runs/{urllib.parse.quote(run_id)}/dataset/items?"
+        + urllib.parse.urlencode({"format": "json"})
+    )
+    return apify_request(token, "GET", items_url, timeout=120)
 
 
 def flatten(rec):
