@@ -20,7 +20,9 @@ from datetime import datetime, timezone
 
 ACTOR = "dvsllc~nist-nvd-cisa-kev-vulnerabilities"
 API_BASE = "https://api.apify.com/v2"
-# kev_enriched with 100 NVD lookups can exceed Apify's 300 s run-sync cap.
+# kev_enriched with 100 NVD lookups can exceed the Actor's 300 s default timeout.
+# Pass an explicit run timeout under the poll ceiling so TIMED-OUT is observed.
+RUN_TIMEOUT_SECS = 1140
 RUN_WAIT_SECS = 20 * 60
 POLL_WAIT_SECS = 60
 TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"}
@@ -53,7 +55,11 @@ def apify_request(token, method, url, payload=None, timeout=70):
 
 
 def run_actor(token, actor_input):
-    started = apify_request(token, "POST", f"{API_BASE}/acts/{ACTOR}/runs", actor_input)
+    start_url = (
+        f"{API_BASE}/acts/{ACTOR}/runs?"
+        + urllib.parse.urlencode({"timeout": RUN_TIMEOUT_SECS})
+    )
+    started = apify_request(token, "POST", start_url, actor_input)
     run = (started or {}).get("data") or {}
     run_id = run.get("id")
     dataset_id = run.get("defaultDatasetId")
