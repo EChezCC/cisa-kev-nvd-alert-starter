@@ -2,7 +2,7 @@
 
 A tiny, MIT-licensed starter that checks entries in the CISA Known Exploited Vulnerabilities catalog, enriched with NIST NVD data once a week with GitHub Actions and shows you which records are new since the last run.
 
-It calls the [dvsllc/nist-nvd-cisa-kev-vulnerabilities](https://apify.com/dvsllc/nist-nvd-cisa-kev-vulnerabilities) Actor on Apify through the Apify REST API. No packages to install: `run_monitor.py` uses only the Python standard library.
+It calls the [dvsllc/nist-nvd-cisa-kev-vulnerabilities](https://apify.com/dvsllc/nist-nvd-cisa-kev-vulnerabilities) Actor on Apify through the Apify REST API. No packages to install: `run_monitor.py` uses only the Python standard library. The script starts the Actor asynchronously and waits up to about 20 minutes for it to finish, because the default `kev_enriched` query can take longer than Apify's 300-second synchronous run cap.
 
 - Actor page and docs: https://apify.com/dvsllc/nist-nvd-cisa-kev-vulnerabilities
 - Landing page with input fields, output fields and samples: https://datavisualsolutions.com/data-apis/cve-kev-vulnerabilities/
@@ -37,7 +37,7 @@ To compare against an earlier run locally, copy the earlier `<query>.json` files
 1. Create your own copy of this repository (use this template or fork it).
 2. In the repository, open **Settings > Secrets and variables > Actions** and add a secret named `APIFY_TOKEN` with your Apify API token.
 3. Open the **Actions** tab, enable workflows, and run **Weekly monitor** once with **Run workflow**. That first run is the baseline.
-4. After that, the workflow runs every Monday at 12:17 UTC. Each run saves its JSON and CSV files as a workflow artifact (kept 90 days) and keeps the latest results in the Actions cache so the next run can diff against them.
+4. After that, the workflow runs every Monday at 12:17 UTC. Each run starts the Actor asynchronously, waits up to about 20 minutes for the default query to finish, then saves its JSON and CSV files as a workflow artifact (kept 90 days) and keeps the latest results in the Actions cache so the next run can diff against them.
 
 Until `APIFY_TOKEN` is set, the scheduled workflow skips with a notice instead of failing.
 
