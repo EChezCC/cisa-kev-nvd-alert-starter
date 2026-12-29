@@ -27,6 +27,23 @@ RUN_WAIT_SECS = 20 * 60
 POLL_WAIT_SECS = 60
 TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"}
 
+
+class SameOriginAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Keep the Apify token on API redirects, and drop it if the download leaves Apify."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is None:
+            return None
+        old = urllib.parse.urlsplit(req.full_url)
+        new = urllib.parse.urlsplit(newurl)
+        if (old.scheme, old.hostname, old.port) != (new.scheme, new.hostname, new.port):
+            redirected.remove_header("Authorization")
+        return redirected
+
+
+APIFY_OPENER = urllib.request.build_opener(SameOriginAuthRedirectHandler())
+
 # Default queries. One set of output files per key. Override with MONITOR_INPUTS
 # (a JSON object of the same shape) in the environment.
 DEFAULT_INPUTS = {'kev': {'mode': 'kev_enriched', 'maxResults': 100}}
@@ -46,7 +63,7 @@ def apify_request(token, method, url, payload=None, timeout=70):
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with APIFY_OPENER.open(req, timeout=timeout) as resp:
             body = resp.read().decode("utf-8")
             return json.loads(body) if body else None
     except urllib.error.HTTPError as e:
@@ -89,7 +106,7 @@ def run_actor(token, actor_input):
         raise SystemExit(f"Actor run {run_id} finished with status {status}.")
 
     items_url = (
-        f"{API_BASE}/datasets/{urllib.parse.quote(dataset_id)}/items?"
+        f"{API_BASE}/actor-runs/{urllib.parse.quote(run_id)}/dataset/items?"
         + urllib.parse.urlencode({"format": "json"})
     )
     return apify_request(token, "GET", items_url, timeout=120)
